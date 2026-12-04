@@ -10,6 +10,7 @@ env/
 .Ruserdata
 .Rproj.user/
 *.r
+.r-lib
 
 # Config
 config.R
@@ -24,8 +25,8 @@ Thumbs.db
 *.log
 
 # Data files
-*.csv
-passport_viewing.txt
+/Synthetic_Data_Files
+/Data_Dictionaries
 
 # Word Documents
 *.docx

@@ -2,7 +2,7 @@
 title: "Individual Major-Donor Modeling: Prospect Selection and Solicitation Features"
 subtitle: "Historical prospect-pool opportunity followed by expanding-window predictive modeling"
 author: "Owen Simon"
-date: today
+date: October 11, 2026
 format:
   html:
     toc: true
@@ -15,14 +15,13 @@ execute:
 
 This report follows three analyses: historical conversion patterns by current-year giving, baseline modeling by prospect population, and incremental predictive value of solicitation features. All eligible prospects have current-year recognized giving below $1,200. The FY2025-feature/FY2026-outcome holdout is reserved for the final group evaluation.
 
-**Data-source note:** Both the prospect-pool analysis and the modeling section reuse the same DuckDB-derived eligible constituent-year panel (`dev_panel`). Historical giving predictors are constructed from the giving aggregates, and the 23 solicitation predictors are joined from `Data_Files/solicitation_features.csv`. The campaign response measures are proxies, not causal estimates of solicitation effectiveness.
-
+**Data-source note:** Both the prospect-pool analysis and the modeling section reuse the same DuckDB-derived eligible constituent-year panel (`dev_panel`). Historical giving predictors are constructed from the giving aggregates, and the 23 solicitation predictors are joined from `Synthetic_Data_Files/solicitation_features.csv`. The campaign response measures are proxies, not causal estimates of solicitation effectiveness.
 
 ## 1. Prospect Pool Exploratory Analysis
 
 **Question:** Are eligible constituents with any recognized giving in the current fiscal year more likely to convert to major donors in the following fiscal year than those with zero recognized giving?
 
-Compare constituents with **current recognized giving of $0.01–$1,199.99** against those with **$0 current recognized giving**, and report following-year major-donor conversions, recognized giving, and direct cash giving. A major-donor conversion means following-year recognized giving of at least $1,200. Dollar amounts are historical observations, not incremental revenue caused by modeling.
+Compare constituents with **current recognized giving greater than $0, but less than $1,200** against those with **$0 current recognized giving**, and report following-year major-donor conversions, recognized giving, and direct cash giving. A major-donor conversion means following-year recognized giving of at least $1,200. Dollar amounts are historical observations, not incremental revenue caused by modeling.
 
 This first stage is a descriptive analysis of four feature-year cohorts, **not** a model-validation analysis. Constituents may appear in multiple cohorts. FY2025-to-FY2026 is reserved for separate confirmation and is not included here.
 
@@ -54,7 +53,7 @@ feature_years <- 2021:2024
 outcome_years <- feature_years + 1L
 last_source_fy <- 2025L
 
-data_dir <- here("Data_Files")
+data_dir <- here("Synthetic_Data_Files")
 stopifnot(dir.exists(data_dir))
 
 con <- dbConnect(duckdb(), dbdir = file.path(tempdir(), "historical_conversions.duckdb"))
@@ -133,7 +132,6 @@ legacy_union <- paste(
 run_sql(paste("CREATE OR REPLACE TEMP TABLE legacy_links AS", legacy_union))
 ```
 
-
 #### Historical Existence
 
 Determine the earliest fiscal year in which each constituent had recorded activity across payments, soft credits, campaigns, Passport viewing, or legacy gifts. Constituents are included in a fiscal-year cohort only if their first recorded activity occurred during or before that year. This prevents constituents from entering the analysis before their earliest documented activity.
@@ -168,7 +166,7 @@ existence <- existence_sources |>
 
 #### Eligible Constituent-Year Panel
 
-Construct the development dataset by combining historical eligibility, current-year giving, and following-year giving for FY2021–FY2024 feature cohorts. Include constituents with recognized giving below $1,200 in the feature year and classify them as either Current Giving ($0.01–$1,199.99) or No Current Giving ($0). A major-donor conversion occurs when a constituent reaches at least $1,200 in recognized giving in the following fiscal year. The resulting dataset is validated for duplicate constituent-year records, fiscal-year alignment, and eligibility requirements.
+Construct the development dataset by combining historical eligibility, current-year giving, and following-year giving for FY2021–FY2024 feature cohorts. Include constituents with recognized giving below $1,200 in the feature year and classify them as either Current Giving ($0 < Amount Given < $1,200) or No Current Giving ($0). A major-donor conversion occurs when a constituent reaches at least $1,200 in recognized giving in the following fiscal year. The resulting dataset is validated for duplicate constituent-year records, fiscal-year alignment, and eligibility requirements.
 
 ```{r}
 direct_fy <- q("SELECT constituent_id, fiscal_year, direct_amount FROM direct_fy")
@@ -502,7 +500,7 @@ dbDisconnect(con, shutdown = TRUE)
 
 ## 2. Baseline Population Comparison
 
-**Question:** Do the 4 baseline predictors perform better for all eligible prospects or for eligible prospects who gave more than $0 in the **current** fiscal year?
+**Question:** Do the 4 baseline predictors perform better for all eligible prospects or for eligible prospects who gave more than $0 in the *current* fiscal year?
 
 Both populations are compared using the same four group-model benchmark predictors across two expanding-window chronological validation folds. Each fold uses at least two fiscal years of training data, with FY2023 and FY2024 serving as validation feature years. Training retains all positives and samples up to 50 negatives per positive. The population decision considers both average precision and how many future conversions remain eligible.
 
@@ -1094,238 +1092,6 @@ prospect_pool_summary |>
   )
 ```
 
-```{r prospect_coverage_visual}
-#| include: false
-
-# Aggregate coverage across development fiscal years
-coverage_summary <- baseline_coverage |>
-  summarise(
-    eligible = sum(eligible),
-    current_donors = sum(eligible_positive_current_givers),
-    total_conversions = sum(total_conversions),
-    current_conversions = sum(conversions_positive_current_givers)
-  ) |>
-  mutate(
-    zero_donors = eligible - current_donors,
-    zero_conversions = total_conversions - current_conversions,
-    prospect_coverage = current_donors / eligible,
-    conversion_coverage = current_conversions / total_conversions,
-    prospect_reduction = 1 - prospect_coverage,
-    current_conversion_rate = current_conversions / current_donors,
-    zero_conversion_rate = zero_conversions / zero_donors,
-    relative_conversion_rate = current_conversion_rate /
-      zero_conversion_rate
-  )
-
-library(ggplot2)
-library(dplyr)
-library(scales)
-
-# Presentation colors
-current_color <- "#D9FF99"
-zero_color    <- "#45496D"
-text_color    <- "#FFFFFF"
-dark_color    <- "#20234F"
-
-# Prepare bar data
-bar_data <- tibble(
-  label = c(
-    "Eligible Observations",
-    "Major Donor Conversions"
-  ),
-  share = c(
-    coverage_summary$prospect_coverage,
-    coverage_summary$conversion_coverage
-  ),
-  y = c(3.8, 2.5)
-)
-
-# Prepare headline statistics
-stat_data <- tibble(
-  x = c(0.25, 0.75),
-  value = c(
-    percent(
-      coverage_summary$prospect_reduction,
-      accuracy = 0.1
-    ),
-    percent(
-      coverage_summary$conversion_coverage,
-      accuracy = 0.1
-    )
-  ),
-  label = c(
-    "Reduction in\nProspect Pool",
-    "Conversions\nRetained"
-  )
-)
-
-# Create visualization
-prospect_coverage_plot <- ggplot() +
-
-  # Current donor segments
-  geom_rect(
-    data = bar_data,
-    aes(
-      xmin = 0,
-      xmax = share,
-      ymin = y - 0.23,
-      ymax = y + 0.23
-    ),
-    fill = current_color
-  ) +
-
-  # Zero-giving constituent segments
-  geom_rect(
-    data = bar_data,
-    aes(
-      xmin = share,
-      xmax = 1,
-      ymin = y - 0.23,
-      ymax = y + 0.23
-    ),
-    fill = zero_color
-  ) +
-
-  # Bar headings
-  geom_text(
-    data = bar_data,
-    aes(x = 0, y = y + 0.48, label = label),
-    hjust = 0,
-    color = text_color,
-    fontface = "bold",
-    size = 4.5
-  ) +
-
-  # Current donor percentages
-  geom_text(
-    data = bar_data,
-    aes(
-      x = share / 2,
-      y = y,
-      label = percent(share, accuracy = 1)
-    ),
-    color = dark_color,
-    fontface = "bold",
-    size = 5
-  ) +
-
-  # Zero-giving percentages
-  geom_text(
-    data = bar_data,
-    aes(
-      x = share + (1 - share) / 2,
-      y = y,
-      label = percent(1 - share, accuracy = 1)
-    ),
-    color = text_color,
-    fontface = "bold",
-    size = 4.5
-  ) +
-
-  # Legend
-  annotate(
-    "point",
-    x = 0.03, y = 1.75,
-    color = current_color,
-    shape = 15,
-    size = 4
-  ) +
-  annotate(
-    "text",
-    x = 0.065, y = 1.75,
-    label = "Current Donors",
-    hjust = 0,
-    color = text_color,
-    size = 3.8
-  ) +
-  annotate(
-    "point",
-    x = 0.44, y = 1.75,
-    color = zero_color,
-    shape = 15,
-    size = 4
-  ) +
-  annotate(
-    "text",
-    x = 0.475, y = 1.75,
-    label = "Zero-Giving Constituents",
-    hjust = 0,
-    color = text_color,
-    size = 3.8
-  ) +
-
-  # Horizontal divider
-  annotate(
-    "segment",
-    x = 0, xend = 1,
-    y = 1.35, yend = 1.35,
-    color = zero_color,
-    linewidth = 0.6
-  ) +
-
-  # Headline statistics
-  geom_text(
-    data = stat_data,
-    aes(x = x, y = 0.85, label = value),
-    color = current_color,
-    fontface = "bold",
-    size = 10
-  ) +
-
-  # Statistic descriptions
-  geom_text(
-    data = stat_data,
-    aes(x = x, y = 0.20, label = label),
-    color = text_color,
-    size = 4.2,
-    lineheight = 1.05
-  ) +
-
-  # Layout
-  coord_cartesian(
-    xlim = c(-0.02, 1.02),
-    ylim = c(-0.15, 4.5),
-    expand = FALSE,
-    clip = "off"
-  ) +
-
-  theme_void() +
-
-  theme(
-    plot.background = element_rect(
-      fill = "transparent",
-      color = NA
-    ),
-    panel.background = element_rect(
-      fill = "transparent",
-      color = NA
-    ),
-    plot.margin = ggplot2::margin(5, 5, 5, 5)
-  )
-
-# Preview with presentation background
-prospect_coverage_plot +
-  theme(
-    plot.background = element_rect(
-      fill = dark_color,
-      color = NA
-    )
-  )
-```
-
-```{r}
-#| include: false
-ggsave(
-  filename = "Prospect_Pool_Coverage.png",
-  plot = prospect_coverage_plot,
-  width = 6.5,
-  height = 4,
-  units = "in",
-  dpi = 300,
-  bg = "transparent"
-)
-```
-
 ### Prospect Pool Selection
 
 ```{r}
@@ -1363,11 +1129,7 @@ $$
 = 58.33\%
 $$
 
-Mean ROC AUC also increased from 0.9265 to 0.9405, while the mean Brier score increased from 0.000249 to 0.001115.
-
-Although these results favor the positive-current-givers model in terms of ranking performance, both average precision and Brier score are influenced by the underlying conversion rate, which differs between the two prospect populations. Therefore, the comparison must also consider the proportion of future major-donor conversions retained. As demonstrated in the prospect coverage analysis, restricting the population to constituents with positive current-year giving reduces the eligible prospect pool by approximately 79.2% while retaining 91.3% of historically observed conversions.
-
-Based on these findings, I selected constituents with positive current-year giving below $1,200 as the prospect population for subsequent modeling. This approach prioritizes a smaller pool of constituents with a higher observed likelihood of becoming major donors, while acknowledging that some potential conversions may be excluded.
+Based on these findings, I restricted the prospect pool for subsequent modeling to constituents with positive current-year giving below $1,200. This approach prioritizes a smaller pool of constituents with a higher observed likelihood of becoming major donors and improves predictive performance, while acknowledging that some potential major-donor conversions may be excluded.
 
 ## 3. Solicitation Feature Comparison
 
@@ -1379,10 +1141,10 @@ Campaign response indicators are observational proxies, not causal evidence of o
 
 ### Solicitation Features
 
-**Instructions**: Run the 23-feature solicitation engineering script once from the repository root (for example, `python Feature_Engineering.py`). That script creates `Data_Files/solicitation_features.csv` with 23 solicitation predictors, keyed by `constituent_id` and `fiscal_year`. This is a feature-only table, not a separate analytic panel.
+**Instructions**: Run the 23-feature solicitation engineering script once from the repository root (for example, `python Feature_Engineering.py`). That script creates `Synthetic_Data_Files/solicitation_features.csv` with 23 solicitation predictors, keyed by `constituent_id` and `fiscal_year`. This is a feature-only table, not a separate analytic panel.
 
 ```{r join_solicitation_features}
-solicitation_path <- here::here("Data_Files", "solicitation_features.csv")
+solicitation_path <- here::here("Synthetic_Data_Files", "solicitation_features.csv")
 if (!file.exists(solicitation_path)) {
   stop("Missing solicitation feature table. Run the 23-feature Feature_Engineering.py script first")
 }
@@ -1927,7 +1689,7 @@ The prospect pool analysis demonstrated that constituents with positive current-
 
 I then evaluated whether adding 23 solicitation-related features to the four baseline predictors improved model performance. Among the models evaluated, Elastic Net with solicitation features achieved both the highest mean average precision (0.1940) and the highest mean ROC AUC (0.9461), while XGBoost without solicitation features achieved the lowest mean Brier score (0.0011).
 
-Compared with the reference Logistic Regression model using only the baseline predictors, Elastic Net with solicitation features achieved an approximately 1.09% relative improvement in mean average precision. These findings suggest that solicitation-related information may provide additional predictive value when combined with an appropriate modeling algorithm and regularization strategy. However, the relatively modest improvement indicates that historical giving information remains an important foundation for predicting major-donor conversion.
+Compared with the reference Logistic Regression model using only the baseline predictors, Elastic Net with solicitation features achieved an approximately 1.09% relative improvement in mean average precision. These findings suggest that solicitation-related information may provide additional predictive value when combined with an appropriate modeling algorithm and regularization strategy. However, the relatively modest improvement indicates that the baseline historical giving information remains an important foundation for predicting major-donor conversion.
 
 The next step is to integrate the solicitation features with the additional feature sets developed by the rest of the project team in a combined Group Modeling document. Alternative algorithms and feature configurations will be compared using chronological validation within the development dataset. The selected model will then be evaluated using FY2025 predictor data and observed FY2026 conversion outcomes, which have been reserved for independent final validation. This evaluation will help determine whether the predictive performance observed during model development generalizes to previously unseen data.
 
