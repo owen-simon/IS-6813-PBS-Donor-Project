@@ -5,7 +5,7 @@ format:
   html:
     toc: true
     toc-depth: 3
-    toc-location: left
+    code-fold: true
     embed-resources: true
 execute:
   message: false
@@ -27,9 +27,10 @@ library(tigris)
 library(stringr)
 library(scales)
 library(tidyr)
+library(here)
 
 # Use one relative path so the report can run from the project root.
-data_dir <- "Data_Files"
+data_dir <- here("Synthetic_Data_Files")
 
 # Read a data file quietly and consistently.
 read_project_csv <- function(file_name) {
@@ -83,7 +84,7 @@ inventory <- tribble(
   "campaign_members.csv", "solicitation", "none documented",
   "cultivation.csv", "constituent-year assignment", "synthetic_id plus fiscal_year",
   "officer_portfolios.csv", "portfolio", "portfolio_id",
-  "passport_viewing.csv", "viewing record", "UID"
+  "passport_viewing.txt", "viewing record", "UID"
 ) %>%
   mutate(available = file.exists(file.path(data_dir, file)),
          bytes = if_else(available, file.info(file.path(data_dir, file))$size, NA_real_))
